@@ -202,29 +202,28 @@ async function handleMessage(msg) {
   const text = extractText(msg);
   if (!text) return;
 
-  console.log(`📩 Mensaje recibido de ${from} (fromMe=${isFromMe}): "${text}"`);
+  // IMPORTANTE: Si el mensaje fue enviado por el bot (fromMe=true), no procesar
+  if (isFromMe) {
+    console.log(`📩 Mensaje propio ignorado (fromMe=true): "${text}"`);
+    return;
+  }
 
+  console.log(`📩 Mensaje recibido de ${from}: "${text}"`);
+
+  // Validación básica del dueño basada en el JID
   const owner = (getMyNumber() || '').replace(/\D/g, '');
-  const senderNum = from.endsWith('@s.whatsapp.net') ? from.split('@')[0].replace(/\D/g, '') : null;
-
-  // Si no es un mensaje propio (fromMe=false) y hay un OWNER_NUMBER configurado,
-  // verificar que coincida con el número del dueño.
-  if (!isFromMe) {
-    if (owner && senderNum && senderNum !== owner) {
+  if (from.endsWith('@s.whatsapp.net')) {
+    const senderNum = from.split('@')[0].replace(/\D/g, '');
+    if (owner && senderNum !== owner) {
       console.log(`⛔ Mensaje ignorado de ${senderNum} (no coincide con el dueño ${owner})`);
       return;
     }
   }
 
   // Auto-detectar OWNER_NUMBER si aún no está en process.env
-  if (!process.env.OWNER_NUMBER) {
-    if (isFromMe && sock?.user?.id) {
-      process.env.OWNER_NUMBER = sock.user.id.split(':')[0].split('@')[0].replace(/\D/g, '');
-      console.log(`💡 OWNER_NUMBER auto-detectado: ${process.env.OWNER_NUMBER}`);
-    } else if (senderNum) {
-      process.env.OWNER_NUMBER = senderNum;
-      console.log(`💡 OWNER_NUMBER auto-detectado: ${senderNum}`);
-    }
+  if (!process.env.OWNER_NUMBER && sock?.user?.id) {
+    process.env.OWNER_NUMBER = sock.user.id.split(':')[0].split('@')[0].replace(/\D/g, '');
+    console.log(`💡 OWNER_NUMBER auto-detectado: ${process.env.OWNER_NUMBER}`);
   }
 
   const lower = text.toLowerCase();
