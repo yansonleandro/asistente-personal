@@ -86,22 +86,29 @@ async function connect() {
     const { connection, lastDisconnect, qr } = update;
     if (qr) {
       currentQrDataUrl = await qrcode.toDataURL(qr);
-      console.log('\n=== QR GENERADO ===');
+      console.log('\n=== QR GENERADO (escanealo en /qr) ===');
     }
     if (connection === 'open') {
-      console.log('✅ WhatsApp conectado');
+      console.log('✅ WhatsApp conectado exitosamente!');
+      if (sock?.user?.id) {
+        const detected = sock.user.id.split(':')[0].split('@')[0].replace(/\D/g, '');
+        if (!process.env.OWNER_NUMBER) {
+          process.env.OWNER_NUMBER = detected;
+        }
+        console.log(`📱 Conectado con la cuenta: ${detected}`);
+      }
     }
     if (connection === 'close') {
       const code = lastDisconnect?.error?.output?.statusCode;
       const shouldReconnect = code !== DisconnectReason.loggedOut;
-      console.log(`Conexión cerrada (${code}). ${shouldReconnect ? 'Reconectando...' : 'Escanea el QR de nuevo.'}`);
+      console.log(`Conexión cerrada (${code}). ${shouldReconnect ? 'Reconectando...' : 'Escanea el QR de nuevo en /qr.'}`);
       if (shouldReconnect) setTimeout(connect, 3000);
     }
   });
 
   sock.ev.on('messages.upsert', async ({ messages }) => {
     for (const msg of messages) {
-      try { await handleMessage(msg); } catch (e) { console.error('Error en mensaje:', e.message); }
+      try { await handleMessage(msg); } catch (e) { console.error('Error procesando mensaje:', e); }
     }
   });
 }
@@ -109,6 +116,22 @@ async function connect() {
 // ---------- Utilidades ----------
 function getMyNumber() {
   return process.env.OWNER_NUMBER || null;
+}
+
+function extractText(msg) {
+  if (!msg.message) return '';
+  const m = msg.message;
+  return (
+    m.conversation ||
+    m.extendedTextMessage?.text ||
+    m.imageMessage?.caption ||
+    m.videoMessage?.caption ||
+    m.ephemeralMessage?.message?.conversation ||
+    m.ephemeralMessage?.message?.extendedTextMessage?.text ||
+    m.viewOnceMessage?.message?.extendedTextMessage?.text ||
+    m.viewOnceMessageV2?.message?.extendedTextMessage?.text ||
+    ''
+  ).trim();
 }
 
 const DAY_NAMES = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
@@ -124,17 +147,26 @@ function fmtMoney(n) {
 }
 
 async function send(to, text) {
-  if (!sock?.user) return;
-  await sock.sendMessage(to, { text });
+  if (!sock?.user) {
+    console.log('⚠ Intentando enviar mensaje pero el socket no está conectado.');
+    return;
+  }
+  try {
+    console.log(`📤 Enviando respuesta a ${to}...`);
+    await sock.sendMessage(to, { text });
+  } catch (err) {
+    console.error(`❌ Error al enviar mensaje a ${to}:`, err.message);
+  }
 }
 
 async function sendMessageToOwner(text) {
   const num = getMyNumber();
   if (!num) {
-    console.log('⚠ No hay OWNER_NUMBER configurado:', text);
+    console.log('⚠ No hay OWNER_NUMBER configurado para notificar:', text);
     return;
   }
-  await send(`${num.replace(/\D/g, '')}@s.whatsapp.net`, text);
+  const cleanNum = num.replace(/\D/g, '');
+  await send(`${cleanNum}@s.whatsapp.net`, text);
 }
 
 // ---------- Menú ----------
@@ -164,30 +196,42 @@ async function handleMessage(msg) {
   if (!msg.message) return;
 
   const from = msg.key.remoteJid;
-  if (from?.endsWith('@g.us')) return; // ignora grupos
+  if (!from || from === 'status@broadcast' || from.endsWith('@g.us')) return; // ignora estados y grupos
+
+  const isFromMe = Boolean(msg.key.fromMe);
+  const text = extractText(msg);
+  if (!text) return;
+
+  console.log(`📩 Mensaje recibido de ${from} (fromMe=${isFromMe}): "${text}"`);
 
   const owner = (getMyNumber() || '').replace(/\D/g, '');
-  // Baileys v7 puede venir como número@lid o número@s.whatsapp.net; limpiamos ambos sufijos
-  const num = from.split('@')[0].replace(/\D/g, '');
+  const senderNum = from.endsWith('@s.whatsapp.net') ? from.split('@')[0].replace(/\D/g, '') : null;
 
-  // Verificar que el mensaje sea del dueño (ya sea fromMe=true en "Notas personales" o fromMe=false en chat normal)
-  if (owner && num !== owner) return;
-  if (!owner) {
-    process.env.OWNER_NUMBER = num;
-    console.log(`OWNER_NUMBER detectado: ${num} (configúralo en tu hosting para que sea fijo)`);
+  // Si no es un mensaje propio (fromMe=false) y hay un OWNER_NUMBER configurado,
+  // verificar que coincida con el número del dueño.
+  if (!isFromMe) {
+    if (owner && senderNum && senderNum !== owner) {
+      console.log(`⛔ Mensaje ignorado de ${senderNum} (no coincide con el dueño ${owner})`);
+      return;
+    }
   }
 
-  const text = (
-    msg.message.conversation ||
-    msg.message.extendedTextMessage?.text || ''
-  ).trim();
-  if (!text) return;
+  // Auto-detectar OWNER_NUMBER si aún no está en process.env
+  if (!process.env.OWNER_NUMBER) {
+    if (isFromMe && sock?.user?.id) {
+      process.env.OWNER_NUMBER = sock.user.id.split(':')[0].split('@')[0].replace(/\D/g, '');
+      console.log(`💡 OWNER_NUMBER auto-detectado: ${process.env.OWNER_NUMBER}`);
+    } else if (senderNum) {
+      process.env.OWNER_NUMBER = senderNum;
+      console.log(`💡 OWNER_NUMBER auto-detectado: ${senderNum}`);
+    }
+  }
 
   const lower = text.toLowerCase();
 
   try {
     if (lower === 'menu' || lower === 'hola' || lower === 'inicio' || lower === 'ayuda') {
-      return send(from, MENU);
+      return await send(from, MENU);
     }
 
     // recordar [dia] HH:MM texto
