@@ -152,16 +152,16 @@ const MENU = `🤖 *Tu Asistente Personal*
 
 // ---------- Manejo de mensajes ----------
 async function handleMessage(msg) {
-  if (!msg.message || msg.key.fromMe) return;
+  if (!msg.message) return;
 
   const from = msg.key.remoteJid;
-  if (from.endsWith('@g.us')) return; // ignora grupos
+  if (from?.endsWith('@g.us')) return; // ignora grupos
 
-  const num = from.split('@')[0];
   const owner = (getMyNumber() || '').replace(/\D/g, '');
-  if (owner && num !== owner) {
-    return; // solo responde al dueño
-  }
+  const num = from.split('@')[0];
+
+  // Verificar que el mensaje sea del dueño (ya sea fromMe=true en "Notas personales" o fromMe=false en chat normal)
+  if (owner && num !== owner) return;
   if (!owner) {
     process.env.OWNER_NUMBER = num;
     console.log(`OWNER_NUMBER detectado: ${num} (configúralo en tu hosting para que sea fijo)`);
