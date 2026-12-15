@@ -194,10 +194,10 @@ async function handleMessage(msg) {
     if (lower.startsWith('recordar ')) {
       const rest = text.slice(9).trim();
       let dayOfWeek = null;
-      const firstWord = rest.split(' ')[0].toLowerCase();
+      const firstWord = rest.trim().split(/\s+/)[0].toLowerCase();
       if (DAY_MAP[firstWord] !== undefined) {
         dayOfWeek = DAY_MAP[firstWord];
-        rest = rest.slice(rest.split(' ')[0].length).trim();
+        rest = rest.replace(/^\S+\s+/, '').trim();
       }
       const m = rest.match(/^(\d{1,2}):(\d{2})\s+(.+)$/);
       if (!m) return send(from, 'Formato: *recordar [día] HH:MM texto*\nEj: _recordar 19:00 pagar la luz_ o _recordar lunes 07:30 gym_');
