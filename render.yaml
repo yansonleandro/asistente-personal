@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: whatsapp-personal-assistant
+    env: node
+    plan: free
+    buildCommand: npm install
+    startCommand: node index.js
+    envVars:
+      DATABASE_URL: ${DATABASE_URL}
+      OWNER_NUMBER: ${OWNER_NUMBER}
+      CURRENCY: ${CURRENCY}
+    healthCheckPath: /qr
