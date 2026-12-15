@@ -23,6 +23,15 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 app.get('/', (_req, res) => res.send('Bot de WhatsApp activo ✅'));
 app.get('/qr', async (_req, res) => {
+  if (sock?.user) {
+    return res.send(`
+      <h2>🤖 Tu bot de WhatsApp</h2>
+      <p>✅ Ya estás conectado, no necesitas escanear nada.</p>
+      <p>Probá en WhatsApp escribiendo <strong>menu</strong> en tu chat de Notas personales.</p>
+      <hr>
+      <p><strong>Comandos:</strong> menu, recordar HH:MM, gasto, ingreso, resumen, vencimientos</p>
+    `);
+  }
   if (currentQrDataUrl) {
     return res.send(`
       <!DOCTYPE html>
@@ -158,7 +167,8 @@ async function handleMessage(msg) {
   if (from?.endsWith('@g.us')) return; // ignora grupos
 
   const owner = (getMyNumber() || '').replace(/\D/g, '');
-  const num = from.split('@')[0];
+  // Baileys v7 puede venir como número@lid o número@s.whatsapp.net; limpiamos ambos sufijos
+  const num = from.split('@')[0].replace(/\D/g, '');
 
   // Verificar que el mensaje sea del dueño (ya sea fromMe=true en "Notas personales" o fromMe=false en chat normal)
   if (owner && num !== owner) return;
