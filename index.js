@@ -16,16 +16,43 @@ const CURRENCY = process.env.CURRENCY || 'MXN';
 const logger = pino({ level: 'silent' });
 let sock;
 let myNumber = null;
+let currentQrDataUrl = null; // QR generado al conectar, para servirlo en /qr
 
 // ---------- Web server (para que el hosting gratuito detecte el puerto) ----------
 const app = express();
 const PORT = process.env.PORT || 3000;
 app.get('/', (_req, res) => res.send('Bot de WhatsApp activo ✅'));
-app.get('/qr', (_req, res) => {
+app.get('/qr', async (_req, res) => {
+  if (currentQrDataUrl) {
+    return res.send(`
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>QR WhatsApp</title>
+        <style>
+          body { font-family: sans-serif; text-align: center; padding: 20px; }
+          img { border: 4px solid #000; padding: 10px; background: #fff; max-width: 100%; height: auto; }
+          .status { color: #666; margin-top: 12px; }
+        </style>
+        <script>
+          setTimeout(() => location.reload(), 20000);
+        </script>
+      </head>
+      <body>
+        <h2>🤖 Escanea este QR en WhatsApp</h2>
+        <img src="${currentQrDataUrl}" alt="QR de WhatsApp">
+        <p class="status">WhatsApp → Dispositivos vinculados → Vincular dispositivo</p>
+        <p class="status">Esta página se actualiza cada 20 segundos con un QR nuevo.</p>
+      </body>
+      </html>
+    `);
+  }
+  const connected = sock?.user ? true : false;
   res.send(`
     <h2>🤖 Tu bot de WhatsApp</h2>
-    <p>Escanea el QR que aparece en los <strong>logs</strong> del despliegue.</p>
-    <p>En WhatsApp: <em>Dispositivos vinculados → Vincular dispositivo</em>.</p>
+    <p>${connected ? '✅ Ya estás conectado, no necesitas escanear nada.' : '⏳ Esperando QR... Esta página se actualiza sola cada 20 segundos.'}</p>
     <hr>
     <p><strong>Comandos:</strong> menu, recordar HH:MM, gasto, ingreso, resumen, vencimientos</p>
   `);
@@ -46,12 +73,11 @@ async function connect() {
 
   sock.ev.on('creds.update', saveCreds);
 
-  sock.ev.on('connection.update', (update) => {
+  sock.ev.on('connection.update', async (update) => {
     const { connection, lastDisconnect, qr } = update;
     if (qr) {
-      console.log('\n=== ESCANEA ESTE QR EN WHATSAPP ===\n');
-      qrcode.generate(qr, { small: true });
-      console.log('\n(WhatsApp > Dispositivos vinculados > Vincular dispositivo)\n');
+      currentQrDataUrl = await qrcode.toDataURL(qr);
+      console.log('\n=== QR GENERADO ===');
     }
     if (connection === 'open') {
       console.log('✅ WhatsApp conectado');
