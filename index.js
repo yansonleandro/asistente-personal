@@ -18,6 +18,10 @@ let sock;
 let myNumber = null;
 let currentQrDataUrl = null; // QR generado al conectar, para servirlo en /qr
 
+// Registro de mensajes enviados por el bot para evitar bucles infinitos
+const botSentMessageIds = new Set();
+const botSentTexts = new Set();
+
 // ---------- Web server (para que el hosting gratuito detecte el puerto) ----------
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -153,10 +157,58 @@ async function send(to, text) {
   }
   try {
     console.log(`📤 Enviando respuesta a ${to}...`);
-    await sock.sendMessage(to, { text });
+    botSentTexts.add(text);
+    if (botSentTexts.size > 200) {
+      const first = botSentTexts.values().next().value;
+      botSentTexts.delete(first);
+    }
+
+    const sent = await sock.sendMessage(to, { text });
+    if (sent?.key?.id) {
+      botSentMessageIds.add(sent.key.id);
+      if (botSentMessageIds.size > 500) {
+        const first = botSentMessageIds.values().next().value;
+        botSentMessageIds.delete(first);
+      }
+    }
+    return sent;
   } catch (err) {
     console.error(`❌ Error al enviar mensaje a ${to}:`, err.message);
   }
+}
+
+function isBotMessage(msg, text) {
+  if (msg?.key?.id && botSentMessageIds.has(msg.key.id)) return true;
+  if (text && botSentTexts.has(text)) return true;
+  if (text && (text.startsWith('🤖 *Tu Asistente Personal*') || text.startsWith('No entendí 🤔'))) return true;
+  return false;
+}
+
+function isOwnerChat(from) {
+  if (!from) return false;
+
+  const ownerNum = (getMyNumber() || '').replace(/\D/g, '');
+  const botNum = sock?.user?.id ? sock.user.id.split(':')[0].split('@')[0].replace(/\D/g, '') : '';
+  const remoteClean = from.split('@')[0].split(':')[0].replace(/\D/g, '');
+
+  if (sock?.user?.id && from.startsWith(sock.user.id.split(':')[0])) return true;
+  if (sock?.user?.lid && from.startsWith(sock.user.lid.split('@')[0])) return true;
+
+  if (remoteClean && ownerNum) {
+    if (remoteClean === ownerNum) return true;
+    if (remoteClean.length >= 8 && ownerNum.length >= 8 && (remoteClean.endsWith(ownerNum.slice(-8)) || ownerNum.endsWith(remoteClean.slice(-8)))) {
+      return true;
+    }
+  }
+
+  if (remoteClean && botNum) {
+    if (remoteClean === botNum) return true;
+    if (remoteClean.length >= 8 && botNum.length >= 8 && (remoteClean.endsWith(botNum.slice(-8)) || botNum.endsWith(remoteClean.slice(-8)))) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 async function sendMessageToOwner(text) {
@@ -198,33 +250,28 @@ async function handleMessage(msg) {
   const from = msg.key.remoteJid;
   if (!from || from === 'status@broadcast' || from.endsWith('@g.us')) return; // ignora estados y grupos
 
-  const isFromMe = Boolean(msg.key.fromMe);
   const text = extractText(msg);
   if (!text) return;
-
-  // IMPORTANTE: Si el mensaje fue enviado por el bot (fromMe=true), no procesar
-  if (isFromMe) {
-    console.log(`📩 Mensaje propio ignorado (fromMe=true): "${text}"`);
-    return;
-  }
-
-  console.log(`📩 Mensaje recibido de ${from}: "${text}"`);
-
-  // Validación básica del dueño basada en el JID
-  const owner = (getMyNumber() || '').replace(/\D/g, '');
-  if (from.endsWith('@s.whatsapp.net')) {
-    const senderNum = from.split('@')[0].replace(/\D/g, '');
-    if (owner && senderNum !== owner) {
-      console.log(`⛔ Mensaje ignorado de ${senderNum} (no coincide con el dueño ${owner})`);
-      return;
-    }
-  }
 
   // Auto-detectar OWNER_NUMBER si aún no está en process.env
   if (!process.env.OWNER_NUMBER && sock?.user?.id) {
     process.env.OWNER_NUMBER = sock.user.id.split(':')[0].split('@')[0].replace(/\D/g, '');
     console.log(`💡 OWNER_NUMBER auto-detectado: ${process.env.OWNER_NUMBER}`);
   }
+
+  // 1. Ignorar respuestas/mensajes generados por el propio bot
+  if (isBotMessage(msg, text)) {
+    console.log(`🤖 Mensaje saliente del bot ignorado: "${text.slice(0, 30)}..."`);
+    return;
+  }
+
+  // 2. Ignorar mensajes de otros contactos (el bot responde ÚNICAMENTE al dueño en su propio chat)
+  if (!isOwnerChat(from)) {
+    console.log(`⛔ Mensaje ignorado de ${from} (no es el chat del dueño)`);
+    return;
+  }
+
+  console.log(`📩 Comando recibido en Notas personales: "${text}"`);
 
   const lower = text.toLowerCase();
 
